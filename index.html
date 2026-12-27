@@ -122,20 +122,42 @@
     .grid, .grid.big { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
     .card { padding:10px 10px 14px; border-radius:22px; } .card b { font-size:15px; margin-top:8px; } .card small { font-size:11px; }
   }
+  #bootLoading { position:fixed; inset:0; z-index:99; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px;
+    background:radial-gradient(120% 90% at 50% 20%, #fff6fb 0%, #fbe3f1 38%, #e3dcff 100%); transition:opacity .45s; }
+  #bootLoading.done { opacity:0; pointer-events:none; }
+  #bootLoading .ball { width:64px; height:64px; border-radius:50%; background:radial-gradient(circle at 32% 28%, #fff 0%, #ffd6e7 42%, #ff8fab 100%);
+    box-shadow:0 14px 30px rgba(224,82,122,.35); animation:bootSquish 1s ease-in-out infinite; }
+  @keyframes bootSquish { 0%,100% { transform:scale(1,1); } 50% { transform:scale(1.18,.78); } }
+  #bootLoading b { font-size:19px; letter-spacing:2px; }
+  #bootLoading p { margin:0; font-size:13px; opacity:.65; }
+  #bootLoading button { display:none; padding:10px 22px; border-radius:999px; background:#ff8fab; color:#fff; font-size:14px; font-weight:700;
+    box-shadow:0 8px 20px rgba(224,82,122,.35); }
+  #bootLoading.slow button { display:block; }
 </style>
+<link rel="preconnect" href="https://registry.npmmirror.com" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preconnect" href="https://unpkg.com" crossorigin>
 <link rel="stylesheet" href="css/pro.css">
 <!-- 百度统计 -->
 <script>
 var _hmt = _hmt || [];
 (function() {
-  var hm = document.createElement("script");
-  hm.src = "https://hm.baidu.com/hm.js?b768d98f1b1172d0de0f8438c846ca5a";
-  var s = document.getElementsByTagName("script")[0];
-  s.parentNode.insertBefore(hm, s);
+  var load = function() {
+    var hm = document.createElement("script");
+    hm.async = true;
+    hm.src = "https://hm.baidu.com/hm.js?b768d98f1b1172d0de0f8438c846ca5a";
+    document.head.appendChild(hm);
+  };
+  if (window.requestIdleCallback) requestIdleCallback(load, { timeout: 3000 }); else setTimeout(load, 2000);
 })();
 </script>
 </head>
 <body>
+<div id="bootLoading" role="status" aria-label="加载中">
+  <div class="ball"></div><b>脆皮捏捏 Pro</b>
+  <p id="bootTip">正在加载 3D 引擎，第一次打开稍等一下…</p>
+  <button onclick="location.reload()">刷新重试</button>
+</div>
 <canvas id="stage"></canvas>
 <div id="frostOverlay" aria-hidden="true"></div>
 <div id="snapRipple" aria-hidden="true"></div>
@@ -425,22 +447,60 @@ var _hmt = _hmt || [];
 </div>
 <div id="err"></div>
 
-<script type="importmap">
-{ "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
-} }
-</script>
 <script>
-  window.addEventListener('error', e => {
-    if (window.__loaded) return;
-    const el = document.getElementById('err');
-    el.style.display = 'flex';
-    el.textContent = '加载失败：' + (e.message || '请检查网络（需要从 CDN 加载 three.js）');
-  });
+  // 加载优化：并行探测多个 CDN（国内镜像优先），选最快可达的再启动游戏；
+  // three 用压缩版（约 675KB，原版约 1.25MB）；音效 sounds.js 不再阻塞首屏，按需懒加载。
+  (function () {
+    var CDNS = [
+      { three: 'https://registry.npmmirror.com/three/0.170.0/files/build/three.module.min.js',
+        addons: 'https://registry.npmmirror.com/three/0.170.0/files/examples/jsm/' },
+      { three: 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js',
+        addons: 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/' },
+      { three: 'https://unpkg.com/three@0.170.0/build/three.module.min.js',
+        addons: 'https://unpkg.com/three@0.170.0/examples/jsm/' }
+    ];
+    var boot = document.getElementById('bootLoading'), tip = document.getElementById('bootTip');
+    var slowTimer = setTimeout(function () {
+      if (!window.__loaded) { boot.classList.add('slow'); tip.textContent = '网络有点慢，还在努力加载…等太久可以刷新重试'; }
+    }, 8000);
+    function fail(msg) {
+      clearTimeout(slowTimer);
+      boot.classList.add('slow');
+      tip.textContent = '加载失败：' + msg + '，请检查网络后刷新重试';
+    }
+    window.addEventListener('error', function (e) { if (!window.__loaded) fail(e.message || '资源加载出错'); });
+    function probe(cdn) {
+      return new Promise(function (resolve, reject) {
+        var ctl = ('AbortController' in window) ? new AbortController() : null;
+        var t = setTimeout(function () { if (ctl) ctl.abort(); reject(new Error('timeout')); }, 6000);
+        fetch(cdn.three, { method: 'HEAD', mode: 'cors', signal: ctl ? ctl.signal : undefined })
+          .then(function (r) { clearTimeout(t); if (r.ok) resolve(cdn); else reject(new Error(r.status)); })
+          .catch(function (err) { clearTimeout(t); reject(err); });
+      });
+    }
+    // 任一 CDN 探测成功即用；全部失败也兜底用第一个直接尝试（探测可能被个别网络误杀）
+    Promise.any ? Promise.any(CDNS.map(probe)).catch(function () { return CDNS[0]; })
+                : probe(CDNS[0]).catch(function () { return CDNS[1]; })
+    .then(function (cdn) {
+      var im = document.createElement('script');
+      im.type = 'importmap';
+      im.textContent = JSON.stringify({ imports: { three: cdn.three, 'three/addons/': cdn.addons } });
+      document.head.appendChild(im);
+      var src = document.getElementById('main-src').textContent
+        .replace(/from\s+'\.\//g, "from '" + new URL('./', location.href).href);
+      var url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+      return import(url);
+    }).then(function () {
+      clearTimeout(slowTimer);
+      boot.classList.add('done');
+      setTimeout(function () { boot.remove(); }, 600);
+      // 首屏起来后空闲时预加载音效，不抢带宽
+      var preload = function () { if (!window.NIE_SOUNDS) { var sc = document.createElement('script'); sc.src = 'sounds.js'; document.head.appendChild(sc); } };
+      if (window.requestIdleCallback) requestIdleCallback(preload, { timeout: 5000 }); else setTimeout(preload, 3000);
+    }).catch(function (e) { fail((e && e.message) || '3D 引擎加载失败'); });
+  })();
 </script>
-<script src="sounds.js"></script>
-<script type="module">
+<script type="text/plain" id="main-src">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -1372,17 +1432,21 @@ const sfx = (() => {
   }
   // ── 录音素材（sounds.js，AI 生成的真实音效）：每段录音里标好了一下一下的“响”，要出声时随机挑一下来放，
   //    音高随机变一点，所以不会听出是同一段在重复。素材没加载到（或还没解码完）时，仍然用下面合成的声音顶上。
-  const SND = window.NIE_SOUNDS; let bufs = {}, kit = 'wax', lastGrain = 0, fizzGain = null, lastBounceSfx = 0;
+  const SND = () => window.NIE_SOUNDS; let bufs = {}, kit = 'wax', lastGrain = 0, fizzGain = null, lastBounceSfx = 0, sndLoading = null;
   function loadSamples() {
     bufs = {}; fizzGain = null; waxOut = null; fizzOut = null;
-    if (!SND) return;
-    const c = ctx, mine = bufs;
-    for (const n in SND.meta) SND.load(n).then(ab => new Promise((res, rej) => { const p = c.decodeAudioData(ab, res, rej); if (p && p.catch) p.catch(() => {}); }))
+    if (!SND()) { // 音效懒加载：第一次出声时才下载 sounds.js，合成音先顶上
+      if (!sndLoading) sndLoading = new Promise(res => { const sc = document.createElement('script'); sc.src = 'sounds.js'; sc.onload = res; sc.onerror = res; document.head.appendChild(sc); });
+      sndLoading.then(() => { if (ctx) loadSamples(); });
+      return;
+    }
+    const c = ctx, mine = bufs, snd = SND();
+    for (const n in snd.meta) snd.load(n).then(ab => new Promise((res, rej) => { const p = c.decodeAudioData(ab, res, rej); if (p && p.catch) p.catch(() => {}); }))
       .then(b => { if (ctx === c) mine[n] = b; }).catch(() => {});
   }
   function grain(name, vol, maxDur = 0.4, delay = 0, pitch = 0, fixed = 0, glide = 1, out = null, pan = 0) {
     const b = bufs[name]; if (!b || !on || !ctx) return false;
-    const m = SND.meta[name].on, sg = m[(Math.random() * m.length) | 0], r = pitch || 0.85 + Math.random() * 0.4, d = fixed || Math.min(sg[1], maxDur), t = ctx.currentTime + delay, v = vol / Math.max(0.06, sg[2]);
+    const m = SND().meta[name].on, sg = m[(Math.random() * m.length) | 0], r = pitch || 0.85 + Math.random() * 0.4, d = fixed || Math.min(sg[1], maxDur), t = ctx.currentTime + delay, v = vol / Math.max(0.06, sg[2]);
     const src = ctx.createBufferSource(), g = ctx.createGain(); src.buffer = b;
     try { src.playbackRate.setValueAtTime(r, t); if (glide !== 1) src.playbackRate.linearRampToValueAtTime(r * glide, t + d / r); } catch (e) { try { src.playbackRate.value = r; } catch (e2) {} }
     g.gain.setValueAtTime(v, t); g.gain.setValueAtTime(v, t + d / r * 0.7); g.gain.linearRampToValueAtTime(0.0001, t + d / r);
