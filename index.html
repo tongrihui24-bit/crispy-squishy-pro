@@ -310,6 +310,22 @@ var _hmt = _hmt || [];
 </div>
 <div id="home">
   <h1>脆皮捏捏 Pro</h1>
+  <section id="retention" class="glass" aria-label="收集进度与每日一款">
+    <div class="ret-top">
+      <div class="ret-progress">
+        <b id="retCount">已收集 0 / 64</b>
+        <span id="retStreak">连续签到 1 天</span>
+      </div>
+      <button id="retDaily" type="button">
+        <small>每日一款</small>
+        <b id="retDailyName">加载中…</b>
+        <span id="retDailyState">去捏爆它</span>
+      </button>
+    </div>
+    <div class="ret-bar"><i id="retBarFill"></i></div>
+    <div id="retAchievements" aria-label="成就徽章"></div>
+    <p class="ret-tip">捏碎一款脆壳 50%（无脆壳款多捏几下）即可收集，集齐 64 款解锁全部成就</p>
+  </section>
   <button id="openDiyHome" class="hero-diy">
     <div class="hero-diy-info">
       <h3>DIY 淋蜡脆皮工坊</h3>
@@ -2594,6 +2610,7 @@ function updateCrackHud() {
   const bar = document.getElementById('crackBarFill');
   if (lbl) lbl.textContent = pct >= 96 ? '全碎达成' : `脆壳碎裂 ${pct}%`;
   if (bar) bar.style.width = pct + '%';
+  if (pct >= 50 && playing && window.__retentionCollect) window.__retentionCollect(toyName);
   if (pct >= 96 && !PRO.allCrushedNotified && playing) {
     PRO.allCrushedNotified = true;
     sfx.allCrushed();
@@ -4274,6 +4291,98 @@ addEventListener('keydown', e => {
   else if (e.key === 'ArrowLeft') stepToy(-1);
 });
 syncToyCounter();
+
+// ── 留存系统：收集进度 / 成就 / 每日一款 / 签到（localStorage） ──
+const RET_KEY = 'nie-retention-v1';
+const retLoad = () => { try { return { collected:{}, achievements:{}, dailyDone:{}, lastCheckin:'', streak:0, ...JSON.parse(localStorage.getItem(RET_KEY) || '{}') }; } catch (e) { return { collected:{}, achievements:{}, dailyDone:{}, lastCheckin:'', streak:0 }; } };
+const RET = retLoad();
+const retSave = () => { try { localStorage.setItem(RET_KEY, JSON.stringify(RET)); } catch (e) {} };
+const retDay = (d = new Date()) => d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+const retToday = retDay();
+const retYesterday = retDay(new Date(Date.now() - 864e5));
+if (RET.lastCheckin !== retToday) {
+  RET.streak = RET.lastCheckin === retYesterday ? (RET.streak || 0) + 1 : 1;
+  RET.lastCheckin = retToday;
+  retSave();
+}
+const retDailyCard = (() => {
+  let h = 0; for (const c of retToday) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return toyCards.length ? toyCards[h % toyCards.length] : null;
+})();
+const RET_ACH = [
+  { id:'c1',  icon:'🌱', name:'初捏乍到', desc:'收集 1 款',   ok: n => n >= 1 },
+  { id:'c8',  icon:'🧺', name:'小有收藏', desc:'收集 8 款',   ok: n => n >= 8 },
+  { id:'c16', icon:'🎒', name:'图鉴猎手', desc:'收集 16 款',  ok: n => n >= 16 },
+  { id:'c32', icon:'🏅', name:'图鉴过半', desc:'收集 32 款',  ok: n => n >= 32 },
+  { id:'c64', icon:'👑', name:'捏捏大师', desc:'集齐 64 款',  ok: n => n >= toyCards.length },
+  { id:'s3',  icon:'🔥', name:'三日连捏', desc:'连续签到 3 天', ok: () => RET.streak >= 3 },
+  { id:'s7',  icon:'💎', name:'一周全勤', desc:'连续签到 7 天', ok: () => RET.streak >= 7 },
+  { id:'d1',  icon:'📅', name:'每日首捏', desc:'完成 1 次每日一款', ok: () => Object.keys(RET.dailyDone).length >= 1 },
+];
+function retRender() {
+  const n = toyCards.filter(el => RET.collected[el.dataset.toy]).length;
+  const cnt = document.getElementById('retCount');
+  if (cnt) cnt.textContent = `已收集 ${n} / ${toyCards.length}`;
+  const fill = document.getElementById('retBarFill');
+  if (fill) fill.style.width = (toyCards.length ? n / toyCards.length * 100 : 0) + '%';
+  const st = document.getElementById('retStreak');
+  if (st) st.textContent = `🔥 连续签到 ${RET.streak} 天`;
+  if (retDailyCard) {
+    document.getElementById('retDailyName').textContent = retDailyCard.dataset.name;
+    const done = !!RET.dailyDone[retToday];
+    document.getElementById('retDailyState').textContent = done ? '✅ 今日已完成' : '去捏爆它 →';
+    document.getElementById('retDaily').classList.toggle('done', done);
+  }
+  const box = document.getElementById('retAchievements');
+  if (box) box.innerHTML = RET_ACH.map(a => {
+    const got = !!RET.achievements[a.id];
+    return `<span class="ret-ach${got ? ' got' : ''}" title="${a.desc}${got ? '（已解锁）' : ''}">${a.icon} ${a.name}</span>`;
+  }).join('');
+  for (const el of toyCards) {
+    el.classList.toggle('collected', !!RET.collected[el.dataset.toy]);
+    el.classList.toggle('is-daily', !!retDailyCard && el === retDailyCard);
+    let b = el.querySelector('.badge-collected');
+    if (RET.collected[el.dataset.toy] && !b) { b = document.createElement('span'); b.className = 'badge-collected'; b.textContent = '✓ 已收集'; el.appendChild(b); }
+    if (!RET.collected[el.dataset.toy] && b) b.remove();
+    let d = el.querySelector('.badge-daily');
+    if (retDailyCard && el === retDailyCard && !d) { d = document.createElement('span'); d.className = 'badge-daily'; d.textContent = '每日'; el.appendChild(d); }
+    if ((!retDailyCard || el !== retDailyCard) && d) d.remove();
+  }
+}
+function retCheckAchievements() {
+  const n = toyCards.filter(el => RET.collected[el.dataset.toy]).length;
+  for (const a of RET_ACH) {
+    if (!RET.achievements[a.id] && a.ok(n)) {
+      RET.achievements[a.id] = retToday;
+      setTimeout(() => showToast(`🏆 成就解锁：${a.icon} ${a.name}`, 2600), 600);
+    }
+  }
+}
+window.__retentionCollect = name => {
+  const card = toyCards.find(el => el.dataset.toy === name);
+  if (!card || RET.collected[name]) return;
+  RET.collected[name] = retToday;
+  const isDaily = retDailyCard && retDailyCard.dataset.toy === name && !RET.dailyDone[retToday];
+  if (isDaily) RET.dailyDone[retToday] = name;
+  retCheckAchievements();
+  retSave(); retRender();
+  const n = toyCards.filter(el => RET.collected[el.dataset.toy]).length;
+  showToast(isDaily ? `🎉 每日一款完成！已收集 ${n}/${toyCards.length}` : `🎉 已收集「${card.dataset.name}」${n}/${toyCards.length}`, 2600);
+  navigator.vibrate?.([20, 40, 20]);
+};
+// 无脆壳款（球皮/气泡/史莱姆等）没有碎裂百分比：按压次数达标也算捏爆收集；脆壳款按压很多次同样兜底
+let retPressToy = '', retPressN = 0;
+document.getElementById('stage')?.addEventListener('pointerdown', () => {
+  if (!playing) return;
+  if (retPressToy !== toyName) { retPressToy = toyName; retPressN = 0; }
+  retPressN++;
+  const need = TOYS[toyName]?.wax ? 30 : 10;
+  if (retPressN >= need) window.__retentionCollect(toyName);
+});
+document.getElementById('retDaily')?.addEventListener('click', () => { if (retDailyCard) enterToy(retDailyCard); });
+retCheckAchievements(); retSave(); retRender();
+document.getElementById('back').addEventListener('click', () => setTimeout(retRender, 0));
+
 document.getElementById('reset').onclick = () => {        // 重置：当前这只恢复成全新的，视角也回正
   loadToy(toyName); homeCam();
   showToast('已复原为全新未碎状态');
