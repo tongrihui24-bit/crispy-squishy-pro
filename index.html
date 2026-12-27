@@ -151,9 +151,6 @@
     box-shadow:0 8px 20px rgba(224,82,122,.35); }
   #bootLoading.slow button { display:block; }
 </style>
-<link rel="preconnect" href="https://registry.npmmirror.com" crossorigin>
-<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-<link rel="preconnect" href="https://unpkg.com" crossorigin>
 <link rel="stylesheet" href="css/pro.css">
 <!-- 百度统计 -->
 <script>
@@ -465,17 +462,9 @@ var _hmt = _hmt || [];
 <div id="err"></div>
 
 <script>
-  // 加载优化：并行探测多个 CDN（国内镜像优先），选最快可达的再启动游戏；
-  // three 用压缩版（约 675KB，原版约 1.25MB）；音效 sounds.js 不再阻塞首屏，按需懒加载。
+  // three 已本地化到 vendor/，不再依赖外部 CDN（微信内打开也稳定）；
+  // 音效 sounds.js 不阻塞首屏，按需懒加载。
   (function () {
-    var CDNS = [
-      { three: 'https://registry.npmmirror.com/three/0.170.0/files/build/three.module.min.js',
-        addons: 'https://registry.npmmirror.com/three/0.170.0/files/examples/jsm/' },
-      { three: 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js',
-        addons: 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/' },
-      { three: 'https://unpkg.com/three@0.170.0/build/three.module.min.js',
-        addons: 'https://unpkg.com/three@0.170.0/examples/jsm/' }
-    ];
     var boot = document.getElementById('bootLoading'), tip = document.getElementById('bootTip');
     var slowTimer = setTimeout(function () {
       if (!window.__loaded) { boot.classList.add('slow'); tip.textContent = '网络有点慢，还在努力加载…等太久可以刷新重试'; }
@@ -486,32 +475,18 @@ var _hmt = _hmt || [];
       tip.textContent = '加载失败：' + msg + '，请检查网络后刷新重试';
     }
     window.addEventListener('error', function (e) { if (!window.__loaded) fail(e.message || '资源加载出错'); });
-    function probe(cdn) {
-      return new Promise(function (resolve, reject) {
-        var ctl = ('AbortController' in window) ? new AbortController() : null;
-        var t = setTimeout(function () { if (ctl) ctl.abort(); reject(new Error('timeout')); }, 6000);
-        fetch(cdn.three, { method: 'HEAD', mode: 'cors', signal: ctl ? ctl.signal : undefined })
-          .then(function (r) { clearTimeout(t); if (r.ok) resolve(cdn); else reject(new Error(r.status)); })
-          .catch(function (err) { clearTimeout(t); reject(err); });
-      });
-    }
-    // 任一 CDN 探测成功即用；全部失败也兜底用第一个直接尝试（探测可能被个别网络误杀）
-    Promise.any ? Promise.any(CDNS.map(probe)).catch(function () { return CDNS[0]; })
-                : probe(CDNS[0]).catch(function () { return CDNS[1]; })
-    .then(function (cdn) {
-      var im = document.createElement('script');
-      im.type = 'importmap';
-      im.textContent = JSON.stringify({ imports: { three: cdn.three, 'three/addons/': cdn.addons } });
-      document.head.appendChild(im);
-      var src = document.getElementById('main-src').textContent
-        .replace(/from\s+'\.\//g, "from '" + new URL('./', location.href).href);
-      var url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
-      return import(url);
-    }).then(function () {
+    var base = new URL('./', location.href).href;
+    var im = document.createElement('script');
+    im.type = 'importmap';
+    im.textContent = JSON.stringify({ imports: { three: base + 'vendor/three.module.min.js', 'three/addons/': base + 'vendor/addons/' } });
+    document.head.appendChild(im);
+    var src = document.getElementById('main-src').textContent
+      .replace(/from\s+'\.\//g, "from '" + base);
+    var url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    import(url).then(function () {
       clearTimeout(slowTimer);
       boot.classList.add('done');
       setTimeout(function () { boot.remove(); }, 600);
-      // 首屏起来后空闲时预加载音效，不抢带宽
       var preload = function () { if (!window.NIE_SOUNDS) { var sc = document.createElement('script'); sc.src = 'sounds.js'; document.head.appendChild(sc); } };
       if (window.requestIdleCallback) requestIdleCallback(preload, { timeout: 5000 }); else setTimeout(preload, 3000);
     }).catch(function (e) { fail((e && e.message) || '3D 引擎加载失败'); });
