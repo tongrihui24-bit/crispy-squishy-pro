@@ -139,19 +139,8 @@
     .grid, .grid.big { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
     .card { padding:10px 10px 14px; border-radius:22px; } .card b { font-size:15px; margin-top:8px; } .card small { font-size:11px; }
   }
-  #bootLoading { position:fixed; inset:0; z-index:99; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px;
-    background:radial-gradient(120% 90% at 50% 20%, #fff6fb 0%, #fbe3f1 38%, #e3dcff 100%); transition:opacity .45s; }
-  #bootLoading.done { opacity:0; pointer-events:none; }
-  #bootLoading .ball { width:64px; height:64px; border-radius:50%; background:radial-gradient(circle at 32% 28%, #fff 0%, #ffd6e7 42%, #ff8fab 100%);
-    box-shadow:0 14px 30px rgba(224,82,122,.35); animation:bootSquish 1s ease-in-out infinite; }
-  @keyframes bootSquish { 0%,100% { transform:scale(1,1); } 50% { transform:scale(1.18,.78); } }
-  #bootLoading b { font-size:19px; letter-spacing:2px; }
-  #bootLoading p { margin:0; font-size:13px; opacity:.65; }
-  #bootLoading button { display:none; padding:10px 22px; border-radius:999px; background:#ff8fab; color:#fff; font-size:14px; font-weight:700;
-    box-shadow:0 8px 20px rgba(224,82,122,.35); }
-  #bootLoading.slow button { display:block; }
 </style>
-<link rel="stylesheet" href="css/pro.css">
+<link rel="stylesheet" href="css/pro.css?v=20261227c">
 <!-- 百度统计 -->
 <script>
 var _hmt = _hmt || [];
@@ -167,11 +156,6 @@ var _hmt = _hmt || [];
 </script>
 </head>
 <body>
-<div id="bootLoading" role="status" aria-label="加载中">
-  <div class="ball"></div><b>脆皮捏捏 Pro</b>
-  <p id="bootTip">正在加载 3D 引擎，第一次打开稍等一下…</p>
-  <button onclick="location.reload()">刷新重试</button>
-</div>
 <canvas id="stage"></canvas>
 <div id="frostOverlay" aria-hidden="true"></div>
 <div id="snapRipple" aria-hidden="true"></div>
@@ -462,34 +446,49 @@ var _hmt = _hmt || [];
 <div id="err"></div>
 
 <script>
-  // three 已本地化到 vendor/，不再依赖外部 CDN（微信内打开也稳定）；
-  // 音效 sounds.js 不阻塞首屏，按需懒加载。
+  // 无加载层：打开即首页。three 本地 vendor 后台加载，音效懒加载，都不挡首屏；
+  // 引擎没好时先点的款记下来，好了自动进入。
   (function () {
-    var boot = document.getElementById('bootLoading'), tip = document.getElementById('bootTip');
-    var slowTimer = setTimeout(function () {
-      if (!window.__loaded) { boot.classList.add('slow'); tip.textContent = '网络有点慢，还在努力加载…等太久可以刷新重试'; }
-    }, 8000);
-    function fail(msg) {
-      clearTimeout(slowTimer);
-      boot.classList.add('slow');
-      tip.textContent = '加载失败：' + msg + '，请检查网络后刷新重试';
+    var V = '?v=20261227c', pending = null, failed = false;
+    function toast(msg) {
+      var el = document.getElementById('toast');
+      if (!el) return;
+      el.textContent = msg; el.classList.add('on');
+      clearTimeout(el._t); el._t = setTimeout(function () { el.classList.remove('on'); }, 2600);
     }
-    window.addEventListener('error', function (e) { if (!window.__loaded) fail(e.message || '资源加载出错'); });
+    document.addEventListener('click', function (e) {
+      if (window.__loaded) return;
+      var el = e.target.closest && e.target.closest('.card[data-toy], #retDaily, #openDiyHome');
+      if (!el) return;
+      if (failed) { toast('引擎加载失败，点这里刷新重试'); location.reload(); return; }
+      pending = el;
+      toast('引擎加载中，好了自动进入…');
+    });
+    function start() {
     var base = new URL('./', location.href).href;
     var im = document.createElement('script');
     im.type = 'importmap';
-    im.textContent = JSON.stringify({ imports: { three: base + 'vendor/three.module.min.js', 'three/addons/': base + 'vendor/addons/' } });
+    im.textContent = JSON.stringify({ imports: { three: base + 'vendor/three.module.min.js' + V, 'three/addons/': base + 'vendor/addons/' } });
     document.head.appendChild(im);
-    var src = document.getElementById('main-src').textContent
-      .replace(/from\s+'\.\//g, "from '" + base);
+    var mainEl = document.getElementById('main-src');
+    if (!mainEl) { failed = true; toast('引擎加载失败，点任意一款刷新重试'); return; }
+    var src = mainEl.textContent
+      .replace(/from\s+'\.\//g, "from '" + base)
+      .replace("js/tray-and-toys.js'", "js/tray-and-toys.js" + V + "'")
+      .replace("js/recorder.js'", "js/recorder.js" + V + "'");
     var url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
     import(url).then(function () {
-      clearTimeout(slowTimer);
-      boot.classList.add('done');
-      setTimeout(function () { boot.remove(); }, 600);
-      var preload = function () { if (!window.NIE_SOUNDS) { var sc = document.createElement('script'); sc.src = 'sounds.js'; document.head.appendChild(sc); } };
+      if (pending) { var el = pending; pending = null; el.click(); }
+      var preload = function () { if (!window.NIE_SOUNDS) { var sc = document.createElement('script'); sc.src = 'sounds.js' + V; document.head.appendChild(sc); } };
       if (window.requestIdleCallback) requestIdleCallback(preload, { timeout: 5000 }); else setTimeout(preload, 3000);
-    }).catch(function (e) { fail((e && e.message) || '3D 引擎加载失败'); });
+    }).catch(function (e) {
+      failed = true;
+      toast('引擎加载失败，点任意一款刷新重试');
+    });
+    }
+    // loader 在 main-src 之前，须等 DOM 解析完才能取到它，否则 textContent 空引用、引擎永不启动
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+    else start();
   })();
 </script>
 <script type="text/plain" id="main-src">
@@ -1428,7 +1427,7 @@ const sfx = (() => {
   function loadSamples() {
     bufs = {}; fizzGain = null; waxOut = null; fizzOut = null;
     if (!SND()) { // 音效懒加载：第一次出声时才下载 sounds.js，合成音先顶上
-      if (!sndLoading) sndLoading = new Promise(res => { const sc = document.createElement('script'); sc.src = 'sounds.js'; sc.onload = res; sc.onerror = res; document.head.appendChild(sc); });
+      if (!sndLoading) sndLoading = new Promise(res => { const sc = document.createElement('script'); sc.src = 'sounds.js?v=20261227c'; sc.onload = res; sc.onerror = res; document.head.appendChild(sc); });
       sndLoading.then(() => { if (ctx) loadSamples(); });
       return;
     }
